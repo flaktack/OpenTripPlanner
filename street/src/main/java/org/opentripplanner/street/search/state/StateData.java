@@ -130,14 +130,12 @@ public class StateData implements Cloneable {
         .filter(d -> d.carPickupState == CarPickupState.IN_CAR)
         .toList();
       case BIKE_RENTAL, SCOOTER_RENTAL, CAR_RENTAL -> {
+        // RENTING_FROM_STATION is only an additional end state when keeping the rented vehicle at
+        // the destination is allowed, so it must not be part of the base case.
         if (request.arriveBy()) {
           yield stateDatas
             .stream()
-            .filter(
-              d ->
-                d.vehicleRentalState == RENTING_FROM_STATION ||
-                d.vehicleRentalState == RENTING_FLOATING
-            )
+            .filter(d -> d.vehicleRentalState == RENTING_FLOATING)
             .toList();
         } else {
           yield stateDatas;
