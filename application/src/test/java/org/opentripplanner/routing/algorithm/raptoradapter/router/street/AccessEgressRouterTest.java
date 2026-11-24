@@ -6,13 +6,17 @@ import java.time.Duration;
 import java.util.Collection;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.opentripplanner.core.model.id.FeedScopedId;
 import org.opentripplanner.model.GenericLocation;
 import org.opentripplanner.place.api.NearbyStop;
 import org.opentripplanner.routing.algorithm.GraphRoutingTest;
 import org.opentripplanner.routing.api.request.RouteRequest;
+import org.opentripplanner.routing.api.request.RouteRequestBuilder;
 import org.opentripplanner.routing.linking.LinkingContextFactory;
 import org.opentripplanner.routing.linking.VertexLinkerTestFactory;
 import org.opentripplanner.routing.linking.internal.VertexCreationService;
@@ -210,6 +214,33 @@ class AccessEgressRouterTest extends GraphRoutingTest {
     );
   }
 
+  /**
+   * When the destination is a stop id, the stop itself is a zero-distance egress. This must also
+   * work for rental egress modes when arriving in a rented vehicle at the destination is allowed.
+   */
+  @ParameterizedTest
+  @EnumSource(value = StreetMode.class, names = { "BIKE_RENTAL", "SCOOTER_RENTAL", "CAR_RENTAL" })
+  void findRentalEgressToStopWhenArrivingInRentedVehicleIsAllowed(StreetMode mode) {
+    var egresses = findAccessEgressFromTo(
+      location(FAR_AWAY_COORDINATE),
+      location("StopForCentroidRoutingStation"),
+      AccessEgressType.EGRESS,
+      mode,
+      builder ->
+        builder.withPreferences(p ->
+          p
+            .withBike(b -> b.withRental(r -> r.withAllowArrivingInRentedVehicleAtDestination(true)))
+            .withScooter(s ->
+              s.withRental(r -> r.withAllowArrivingInRentedVehicleAtDestination(true))
+            )
+            .withCar(c -> c.withRental(r -> r.withAllowArrivingInRentedVehicleAtDestination(true)))
+        )
+    );
+    assertThat(egresses.stream().map(this::nearbyStopDescription)).contains(
+      "direct[StopForCentroidRoutingStation]"
+    );
+  }
+
   /* Helper methods */
 
   private GenericLocation location(WgsCoordinate coordinate) {
@@ -224,8 +255,14 @@ class AccessEgressRouterTest extends GraphRoutingTest {
     return location(new FeedScopedId("F", id));
   }
 
-  private RouteRequest requestFromTo(GenericLocation from, GenericLocation to) {
-    return RouteRequest.of().withFrom(from).withTo(to).buildRequest();
+  private RouteRequest requestFromTo(
+    GenericLocation from,
+    GenericLocation to,
+    Consumer<RouteRequestBuilder> body
+  ) {
+    var builder = RouteRequest.of().withFrom(from).withTo(to);
+    body.accept(builder);
+    return builder.buildRequest();
   }
 
   private String nearbyStopDescription(NearbyStop nearbyStop) {
@@ -259,9 +296,19 @@ class AccessEgressRouterTest extends GraphRoutingTest {
     GenericLocation to,
     AccessEgressType accessEgress
   ) {
+    return findAccessEgressFromTo(from, to, accessEgress, StreetMode.WALK, builder -> {});
+  }
+
+  private Collection<NearbyStop> findAccessEgressFromTo(
+    GenericLocation from,
+    GenericLocation to,
+    AccessEgressType accessEgress,
+    StreetMode mode,
+    Consumer<RouteRequestBuilder> body
+  ) {
     var maxStopCount = 10;
     var durationLimit = Duration.ofMinutes(10);
-    var request = requestFromTo(from, to);
+    var request = requestFromTo(from, to, body);
 
     try (var verticesContainer = new TemporaryVerticesContainer()) {
       var vertexLinker = VertexLinkerTestFactory.of(graph);
@@ -280,7 +327,7 @@ class AccessEgressRouterTest extends GraphRoutingTest {
 
       return AccessEgressRouter.findAccessEgresses(
         request,
-        StreetMode.WALK,
+        mode,
         List.of(),
         accessEgress,
         durationLimit,
